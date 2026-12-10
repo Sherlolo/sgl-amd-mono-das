@@ -3,7 +3,6 @@
 
 from contextvars import ContextVar
 
-from ... import legacy_enabled
 from ..gfx938.attention.front import k1_store, qk_swa_prepare
 from ..gfx938.indexer.runner import compact_topk, k2i_score
 from ..gfx938.stages import fused_gate
@@ -79,9 +78,8 @@ def paged_selection(original, indexer, candidate_metadata, inputs, page_indices,
 
 
 def layer_boundary(original, hc, y, residual, coefficients, next, mode=None):
-    # DAS omits mode after MoE. The registry still guarantees ordinary decode.
-    # The legacy hook also covers verify, so require its explicit mode.
-    if _model_active.get() and (mode is not None or not legacy_enabled()):
+    # DAS omits mode after MoE. The model-level hook already restricts the phase.
+    if _model_active.get():
         return post_fusion(original, hc, y, residual, coefficients, next, mode)
     return original(hc, y, residual, coefficients, next, mode)
 

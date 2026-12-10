@@ -9,6 +9,7 @@ from functools import cache
 from importlib import import_module
 from inspect import signature
 
+from .gfx938.indexer.rope import indexer_rope
 from .gfx938.stages import dspark, engram, fused_gate
 from .glue import dispatch
 
@@ -63,6 +64,11 @@ _QK_SWA = (
     dispatch.prepare_qk_swa,
     ("self", "x", "positions", "forward_batch", "attn_backend", "q_out", "x_quant",
      "q_rope_out", "k_nope_out", "k_rope_out", "overlap_layer_split_prefetch"),
+)
+
+_INDEXER_ROPE = (
+    "sglang.srt.layers.attention.dsv4.dsv41_sparse", "_rope_fq4",
+    indexer_rope, ("x", "freqs", "rope_dim", "compressed_kv", "positions"),
 )
 
 _COMPACT_TOPK = (
@@ -131,6 +137,8 @@ def _available_stage_hooks():
     stages = _STAGES
     if os.environ.get("SGLANG_HCU_DSV41_QK_SWA") == "1":
         stages = (*stages, _QK_SWA)
+    if os.environ.get("SGLANG_HCU_DSV41_INDEXER_ROPE") == "1":
+        stages = (*stages, _INDEXER_ROPE)
     if os.environ.get("SGLANG_HCU_DSV41_COMPACT_TOPK") == "1":
         stages = (*stages, _COMPACT_TOPK)
     if os.environ.get("SGLANG_HCU_DSV41_FUSED_GATE") == "1" and all(

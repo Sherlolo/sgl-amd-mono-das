@@ -3,6 +3,8 @@
 
 """Fuse the post-collective mHC reconstruction and next RMSNorm."""
 
+from math import isfinite
+
 import torch
 
 from ....common.device import is_gfx938
@@ -17,10 +19,11 @@ SGLANG_READS = {
 
 def post_fusion(original, hc, y, residual, coefficients, next, mode=None):
     if (
-        (mode is not None and not mode.is_decode()) or next is None or next.hc is None
+        (mode is not None and not (mode.is_decode() or mode.is_target_verify()))
+        or next is None or next.hc is None
         or not hc.cfg.pre_from_prev or hc.cfg.mult != 4
         or next.accepts_mxfp8 or not next.norm_fusable
-        or next.hc.fn_packed is not None
+        or (mode is not None and next.hc.fn_packed is not None)
     ):
         return original(hc, y, residual, coefficients, next, mode)
 
@@ -29,11 +32,10 @@ def post_fusion(original, hc, y, residual, coefficients, next, mode=None):
     pre, post, comb = coefficients
     norm = next.norm
     device = y.device
-    op, _ = native()
     if not (
         is_gfx938(device) and not is_batch_invariant_mode_enabled()
-        and hasattr(op, "dsv41_mhc_post_norm")
         and not norm.cast_x_before_out_mul and norm.variance_size_override is None
+        and norm.variance_epsilon > 0 and isfinite(norm.variance_epsilon)
         and aligned_tensor(y, torch.bfloat16, 2, device)
         and 0 < y.shape[0] <= 48 and y.shape[1] == 5120
         and aligned_tensor(residual, torch.bfloat16, 3, device)
@@ -50,8 +52,13 @@ def post_fusion(original, hc, y, residual, coefficients, next, mode=None):
 
     from sglang.srt.models.deepseek_v4_mhc import HcNormed, HcState
 
-    updated, normalized = op.dsv41_mhc_post_norm(
-        y, residual, post, comb, pre, norm.weight, norm.variance_epsilon,
-    )
-    log_dispatch("K2", "dsv41_mhc_post_norm", device.index)
+    op, _ = native()
+    if mode is not None and mode.is_decode() and hasattr(op, "dsv41_mhc_post_norm"):
+        fused = op.dsv41_mhc_post_norm
+    else:
+        from .mhc_post_norm_triton import post_combine_rmsnorm
+
+        fused = post_combine_rmsnorm
+    updated, normalized = fused(y, residual, post, comb, pre, norm.weight, norm.variance_epsilon)
+    log_dispatch("K2", fused.__name__, device.index)
     return HcState(updated, pre, HcNormed(normalized))
